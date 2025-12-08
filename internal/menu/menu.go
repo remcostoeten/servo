@@ -7,6 +7,7 @@ import (
 
 	"servo/internal/commands"
 	"servo/internal/config"
+	"servo/internal/docker"
 	"servo/internal/kill"
 )
 
@@ -24,6 +25,7 @@ const (
 	MenuTypeConfigEdit
 	MenuTypeConfigAdd
 	MenuTypeConfigReset
+	MenuTypeDockerLogs
 	MenuTypeExit
 )
 
@@ -50,62 +52,76 @@ type MenuContext struct {
 }
 
 func BuildMainMenu(cfg *config.ServoConfig) *MenuContext {
-	return &MenuContext{
-		Title: "Servo · Dev Launcher",
-		Items: []MenuItem{
-			{
-				Name:       "Run Application",
-				Icon:       "[RUN]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "run",
-			},
-			{
-				Name:       "Build Application",
-				Icon:       "[BUILD]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "build",
-			},
-			{
-				Name:       "Deploy Application",
-				Icon:       "[DEPLOY]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "deploy",
-			},
-			{
-				Name:       "Tools",
-				Icon:       "[TOOLS]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "tools",
-			},
-			{
-				Name:       "Process Dashboard",
-				Icon:       "[STATUS]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "dashboard",
-			},
-			{
-				Name:       "Settings",
-				Icon:       "[SETTINGS]",
-				Type:       MenuTypeSettings,
-			},
-			{
-				Name:       "Configuration",
-				Icon:       "[CONFIG]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "config",
-			},
-			{
-				Name:       "Help & Docs",
-				Icon:       "[HELP]",
-				Type:       MenuTypeSubmenu,
-				SubmenuKey: "help",
-			},
-			{
-				Name: "Exit",
-				Icon: "[EXIT]",
-				Type: MenuTypeExit,
-			},
+	items := []MenuItem{
+		{
+			Name:       "Run Application",
+			Icon:       "[RUN]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "run",
 		},
+		{
+			Name:       "Build Application",
+			Icon:       "[BUILD]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "build",
+		},
+		{
+			Name:       "Deploy Application",
+			Icon:       "[DEPLOY]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "deploy",
+		},
+	}
+
+	if cfg.HasDocker {
+		items = append(items, MenuItem{
+			Name:       "Docker Compose",
+			Icon:       "[DOCKER]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "docker",
+		})
+	}
+
+	items = append(items,
+		MenuItem{
+			Name:       "Tools",
+			Icon:       "[TOOLS]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "tools",
+		},
+		MenuItem{
+			Name:       "Process Dashboard",
+			Icon:       "[STATUS]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "dashboard",
+		},
+		MenuItem{
+			Name:       "Settings",
+			Icon:       "[SETTINGS]",
+			Type:       MenuTypeSettings,
+		},
+		MenuItem{
+			Name:       "Configuration",
+			Icon:       "[CONFIG]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "config",
+		},
+		MenuItem{
+			Name:       "Help & Docs",
+			Icon:       "[HELP]",
+			Type:       MenuTypeSubmenu,
+			SubmenuKey: "help",
+		},
+		MenuItem{
+			Name: "Exit",
+			Icon: "[EXIT]",
+			Type: MenuTypeExit,
+		},
+	)
+
+	return &MenuContext{
+		Title:  "Servo · Dev Launcher",
+		Items:  items,
 		Cursor: 0,
 	}
 }
@@ -124,6 +140,8 @@ func BuildSubmenu(parentItem MenuItem, cfg *config.ServoConfig) *MenuContext {
 		return BuildDeployDocsMenu(cfg)
 	case "tools":
 		return BuildToolsMenu(cfg)
+	case "docker":
+		return BuildDockerMenu(cfg)
 	case "dashboard":
 		return BuildDashboardMenu(cfg)
 	case "help":
@@ -224,6 +242,57 @@ func BuildDeployMenu(cfg *config.ServoConfig) *MenuContext {
 				Type: MenuTypeSubmenu,
 			},
 		},
+	}
+}
+
+func BuildDockerMenu(cfg *config.ServoConfig) *MenuContext {
+	rootDir := cfg.RootDir
+
+	items := []MenuItem{
+		{
+			Name: "[Start] docker compose up -d",
+			Icon: "[START]",
+			Type: MenuTypeUtilityAction,
+			UtilityAction: func() (string, error) {
+				return docker.ComposeUp(rootDir)
+			},
+		},
+		{
+			Name: "[Stop] docker compose down",
+			Icon: "[STOP]",
+			Type: MenuTypeUtilityAction,
+			UtilityAction: func() (string, error) {
+				return docker.ComposeDown(rootDir)
+			},
+		},
+		{
+			Name: "[Restart] docker compose restart",
+			Icon: "[RESTART]",
+			Type: MenuTypeUtilityAction,
+			UtilityAction: func() (string, error) {
+				return docker.ComposeRestart(rootDir)
+			},
+		},
+		{
+			Name: "Live Logs (split view)",
+			Icon: "[LOGS]",
+			Type: MenuTypeDockerLogs,
+			Action: &Action{
+				Command: "docker",
+				Args:    []string{"compose", "logs", "-f", "--tail", "200"},
+				WorkDir: rootDir,
+			},
+		},
+		{
+			Name: "Back",
+			Icon: "[BACK]",
+			Type: MenuTypeSubmenu,
+		},
+	}
+
+	return &MenuContext{
+		Title: "Docker Compose",
+		Items: items,
 	}
 }
 

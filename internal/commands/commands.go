@@ -30,14 +30,14 @@ func OpenBrowser(port string) tea.Cmd {
 			cmd.Run()
 		}
 
-		return process.ServerOutputMsg(fmt.Sprintf("[info] Opening %s in browser", url))
+		return process.ServerOutputMsg{Line: fmt.Sprintf("[info] Opening %s in browser", url), Pipe: nil, Process: nil}
 	}
 }
 
 func OpenGitHubRepo(repo string) tea.Cmd {
 	return func() tea.Msg {
 		if repo == "" {
-			return process.ServerOutputMsg("[error] no GitHub repo configured")
+			return process.ServerOutputMsg{Line: "[error] no GitHub repo configured", Pipe: nil, Process: nil}
 		}
 
 		url := repo
@@ -59,7 +59,7 @@ func OpenGitHubRepo(repo string) tea.Cmd {
 			cmd.Run()
 		}
 
-		return process.ServerOutputMsg("[info] Opening GitHub repo")
+		return process.ServerOutputMsg{Line: "[info] Opening GitHub repo", Pipe: nil, Process: nil}
 	}
 }
 
@@ -71,7 +71,7 @@ func PromptInstallPackage(packageManager string, workDir string) tea.Cmd {
 		packageName = strings.TrimSpace(packageName)
 
 		if packageName == "" {
-			return process.ServerOutputMsg("[warn] installation cancelled")
+			return process.ServerOutputMsg{Line: "[warn] installation cancelled", Pipe: nil, Process: nil}
 		}
 
 		cmd := exec.Command(packageManager, "install", packageName)
@@ -79,10 +79,10 @@ func PromptInstallPackage(packageManager string, workDir string) tea.Cmd {
 		output, err := cmd.CombinedOutput()
 
 		if err != nil {
-			return process.ServerOutputMsg(fmt.Sprintf("[error] failed to install %s: %s", packageName, strings.TrimSpace(string(output))))
+			return process.ServerOutputMsg{Line: fmt.Sprintf("[error] failed to install %s: %s", packageName, strings.TrimSpace(string(output))), Pipe: nil, Process: nil}
 		}
 
-		return process.ServerOutputMsg(fmt.Sprintf("[ok] installed %s successfully", packageName))
+		return process.ServerOutputMsg{Line: fmt.Sprintf("[ok] installed %s successfully", packageName), Pipe: nil, Process: nil}
 	}
 }
 

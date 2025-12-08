@@ -7,7 +7,7 @@ import (
 
 func (m Model) viewTool() string {
 	if m.serverProcess == nil {
-		return BoxStyle.Render("Starting tool...")
+		return GetResponsiveBoxStyle(m.width).Render("Starting tool...")
 	}
 
 	var s strings.Builder
@@ -27,7 +27,7 @@ func (m Model) viewTool() string {
 	// Output box with better formatting
 	output := m.serverProcess.GetRecentOutput(15)
 	formattedOutput := formatToolOutput(output)
-	outputBox := OutputBoxStyle.Render(formattedOutput)
+	outputBox := GetResponsiveOutputBoxStyle(m.width, m.height).Render(formattedOutput)
 	s.WriteString(outputBox)
 	s.WriteString("\n\n")
 
@@ -50,7 +50,7 @@ func (m Model) viewTool() string {
 	}
 	s.WriteString(strings.Join(shortcutLines, "  "))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 func formatToolOutput(output string) string {

@@ -55,7 +55,7 @@ func (m Model) viewConfigView() string {
 		s.WriteString(ErrorStyle.Render(errorMsg))
 		s.WriteString("\n\n")
 		s.WriteString(HelpStyle.Render(fmt.Sprintf("%s back", KeyStyle.Render("esc/q"))))
-		return BoxStyle.Render(s.String())
+		return GetResponsiveBoxStyle(m.width).Render(s.String())
 	}
 
 	// Display file contents
@@ -66,7 +66,7 @@ func (m Model) viewConfigView() string {
 
 	// Split into lines and show in a box
 	lines := strings.Split(contentStr, "\n")
-	outputBox := OutputBoxStyle.Render(strings.Join(lines, "\n"))
+	outputBox := GetResponsiveOutputBoxStyle(m.width, m.height).Render(strings.Join(lines, "\n"))
 	s.WriteString(outputBox)
 	s.WriteString("\n\n")
 
@@ -77,7 +77,7 @@ func (m Model) viewConfigView() string {
 	// Help text
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s back", KeyStyle.Render("esc/q"))))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 // viewConfigEdit shows a message and opens the editor
@@ -133,7 +133,7 @@ func (m Model) viewConfigEdit() string {
 	// Help text
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s back", KeyStyle.Render("esc/q"))))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 // updateConfigAdd handles interactive input for adding a new app configuration
@@ -263,10 +263,10 @@ func (m Model) viewConfigAdd() string {
     }
 
     inputDisplay := form.Input + "▌"
-    s.WriteString(OutputBoxStyle.Width(60).Height(3).Render(inputDisplay))
+    s.WriteString(BaseOutputBoxStyle.Width(60).Height(3).Render(inputDisplay))
     s.WriteString("\n\n")
 
     s.WriteString(HelpStyle.Render(fmt.Sprintf("%s confirm  %s cancel", KeyStyle.Render("enter"), KeyStyle.Render("esc"))))
 
-    return BoxStyle.Render(s.String())
+    return GetResponsiveBoxStyle(m.width).Render(s.String())
 }

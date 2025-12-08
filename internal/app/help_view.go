@@ -82,5 +82,5 @@ func (m Model) viewHelp() string {
 	// Footer
 	s.WriteString(HelpStyle.Render("Press 'h' or 'q' to close help"))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }

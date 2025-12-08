@@ -82,6 +82,22 @@ func (m Model) viewSettings() string {
 		}
 	}
 
+	// Logging section
+	s.WriteString("\n")
+	logSection := AccentStyle.Render("Logging")
+	s.WriteString(logSection)
+	s.WriteString("\n")
+	logStatus := "Disabled"
+	if m.loggingEnabled {
+		logStatus = "Enabled"
+	}
+	logLine := fmt.Sprintf("Persistent log files: %s (%s to toggle)",
+		ItemStyle.Render(logStatus),
+		KeyStyle.Render("l"),
+	)
+	s.WriteString(logLine)
+	s.WriteString("\n\n")
+
 	// Help text
 	s.WriteString("\n")
 	keys := []string{
@@ -93,7 +109,7 @@ func (m Model) viewSettings() string {
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s navigate  %s apply  %s quick select  %s back",
 		keys[0], keys[1], keys[2], keys[3])))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 // renderThemePreview creates a visual preview of theme colors
@@ -125,4 +141,3 @@ func renderThemePreview(t theme.Theme) string {
 
 	return DimStyle.Render("Preview: ") + preview.String()
 }
-

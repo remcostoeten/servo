@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 func (m Model) viewMenu() string {
@@ -231,12 +233,222 @@ func (m Model) viewRunning() string {
 		{"r", "restart"},
 		{"p", "install pkg"},
 		{"g", "github"},
+		{"b", "background"},
 		{"t", "terminal"},
 		{"a", "AI assistant"},
 		{"↑↓/jk", "scroll"},
 		{"/", "filter"},
 		{"h", "help"},
 		{"q", "quit"},
+	}
+
+	var shortcutLines []string
+	for _, sc := range shortcuts {
+		line := fmt.Sprintf("%s %s",
+			KeyStyle.Render(sc.key),
+			KeyDescStyle.Render(sc.desc))
+		shortcutLines = append(shortcutLines, line)
+	}
+	s.WriteString(strings.Join(shortcutLines, "  "))
+
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
+}
+
+func (m Model) viewDockerLogs() string {
+	if m.serverProcess == nil {
+		return GetResponsiveBoxStyle(m.width).Render("Attaching to docker logs...")
+	}
+
+	var s strings.Builder
+
+	s.WriteString(TitleStyle.Render("Docker Compose · Live Logs"))
+	s.WriteString("\n\n")
+
+	// Panel widths
+	panelWidth := max(30, (m.width/2)-5)
+
+	statusText := strings.Join(m.dockerStatus, "\n")
+	if strings.TrimSpace(statusText) == "" {
+		statusText = DimStyle.Render("Status unavailable. Press 's' to refresh.")
+	}
+	leftContent := fmt.Sprintf("%s\n\n%s",
+		InfoStyle.Render("Container Status"),
+		statusText,
+	)
+	leftPanel := BaseOutputBoxStyle.Copy().
+		Width(panelWidth).
+		Render(leftContent)
+
+	visibleOutput, start, end, total := m.getDockerLogWindow()
+	rightContent := fmt.Sprintf("%s\n\n%s",
+		InfoStyle.Render("Live Logs"),
+		visibleOutput,
+	)
+	rightPanel := BaseOutputBoxStyle.Copy().
+		Width(panelWidth).
+		Render(rightContent)
+
+	s.WriteString(lipgloss.JoinHorizontal(
+		lipgloss.Top,
+		leftPanel,
+		rightPanel,
+	))
+
+	infoParts := []string{
+		fmt.Sprintf("Lines %d-%d of %d", start+1, end, total),
+	}
+	if m.outputFilter != "" {
+		infoParts = append(infoParts, fmt.Sprintf("Filter: '%s'", m.outputFilter))
+	}
+
+	s.WriteString("\n\n")
+	s.WriteString(DimStyle.Render(strings.Join(infoParts, " | ")))
+	s.WriteString("\n\n")
+
+	shortcuts := []struct {
+		key  string
+		desc string
+	}{
+		{"s", "refresh status"},
+		{"↑↓/jk", "scroll"},
+		{"/", "filter"},
+		{"q/esc", "return"},
+	}
+
+	var shortcutLines []string
+	for _, sc := range shortcuts {
+		line := fmt.Sprintf("%s %s",
+			KeyStyle.Render(sc.key),
+			KeyDescStyle.Render(sc.desc))
+		shortcutLines = append(shortcutLines, line)
+	}
+	s.WriteString(strings.Join(shortcutLines, "  "))
+
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
+}
+
+func (m Model) getDockerLogWindow() (string, int, int, int) {
+	lines := append([]string{}, m.processOutput...)
+	if m.outputFilter != "" {
+		filtered := make([]string, 0, len(lines))
+		filterLower := strings.ToLower(m.outputFilter)
+		for _, line := range lines {
+			if strings.Contains(strings.ToLower(line), filterLower) {
+				filtered = append(filtered, line)
+			}
+		}
+		lines = filtered
+	}
+
+	totalLines := len(lines)
+	visibleLines := max(8, m.height-20)
+	visibleLines = min(visibleLines, 25)
+
+	start := m.outputOffset
+	if start > totalLines-visibleLines {
+		start = totalLines - visibleLines
+	}
+	if start < 0 {
+		start = 0
+	}
+
+	end := start + visibleLines
+	if end > totalLines {
+		end = totalLines
+	}
+
+	var visibleOutput string
+	if totalLines == 0 {
+		if m.outputFilter != "" {
+			visibleOutput = fmt.Sprintf("No lines matching '%s'", m.outputFilter)
+		} else {
+			visibleOutput = "Waiting for logs..."
+		}
+	} else {
+		visibleOutput = strings.Join(lines[start:end], "\n")
+	}
+
+	return visibleOutput, start, end, totalLines
+}
+
+func (m Model) viewProcessLogs() string {
+	if m.activeLogProcess == nil || m.activeLogProcess.Process == nil {
+		return GetResponsiveBoxStyle(m.width).Render("No process selected.")
+	}
+
+	var s strings.Builder
+	title := fmt.Sprintf("%s · Logs", m.activeLogProcess.Name)
+	s.WriteString(TitleStyle.Render(title))
+	s.WriteString("\n\n")
+
+	if m.activeLogProcess.LogFile != "" {
+		logLine := fmt.Sprintf("Log File: %s", m.activeLogProcess.LogFile)
+		s.WriteString(DimStyle.Render(logLine))
+		s.WriteString("\n\n")
+	}
+
+	allOutput := m.activeLogProcess.Process.GetAllOutput()
+	outputLines := strings.Split(allOutput, "\n")
+
+	if m.outputFilter != "" {
+		filtered := make([]string, 0, len(outputLines))
+		filterLower := strings.ToLower(m.outputFilter)
+		for _, line := range outputLines {
+			if strings.Contains(strings.ToLower(line), filterLower) {
+				filtered = append(filtered, line)
+			}
+		}
+		outputLines = filtered
+	}
+
+	totalLines := len(outputLines)
+	visibleLines := max(8, m.height-20)
+	visibleLines = min(visibleLines, 25)
+
+	start := m.outputOffset
+	if start > totalLines-visibleLines {
+		start = totalLines - visibleLines
+	}
+	if start < 0 {
+		start = 0
+	}
+
+	end := start + visibleLines
+	if end > totalLines {
+		end = totalLines
+	}
+
+	visibleOutput := strings.Join(outputLines[start:end], "\n")
+	if visibleOutput == "" {
+		if m.outputFilter != "" {
+			visibleOutput = fmt.Sprintf("No lines matching '%s'", m.outputFilter)
+		} else {
+			visibleOutput = "Waiting for output..."
+		}
+	}
+
+	outputBox := GetResponsiveOutputBoxStyle(m.width, m.height).Render(visibleOutput)
+	s.WriteString(outputBox)
+
+	infoParts := []string{
+		fmt.Sprintf("Lines %d-%d of %d", start+1, end, totalLines),
+	}
+	if m.outputFilter != "" {
+		infoParts = append(infoParts, fmt.Sprintf("Filter: '%s'", m.outputFilter))
+	}
+	s.WriteString("\n")
+	s.WriteString(DimStyle.Render(strings.Join(infoParts, " | ")))
+	s.WriteString("\n\n")
+
+	shortcuts := []struct {
+		key  string
+		desc string
+	}{
+		{"r", "restart"},
+		{"x", "stop"},
+		{"↑↓/jk", "scroll"},
+		{"/", "filter"},
+		{"q/esc", "return"},
 	}
 
 	var shortcutLines []string

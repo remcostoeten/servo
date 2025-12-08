@@ -13,6 +13,7 @@ type ServoConfig struct {
 	GitHubRepo  string
 	Apps        map[string]AppConfig
 	Tools       map[string]ToolConfig
+	HasDocker   bool
 }
 
 type AppConfig struct {
@@ -30,6 +31,7 @@ type ToolConfig struct {
 
 func LoadServoConfig() *ServoConfig {
 	rootDir := resolveRootDir()
+	hasDocker := detectDockerCompose(rootDir)
 
 	// Auto-detect project structure
 	structure, err := detector.DetectProjectStructure(rootDir)
@@ -41,6 +43,7 @@ func LoadServoConfig() *ServoConfig {
 			GitHubRepo:  "",
 			Apps:        make(map[string]AppConfig),
 			Tools:       make(map[string]ToolConfig),
+			HasDocker:   hasDocker,
 		}
 	}
 
@@ -84,6 +87,7 @@ func LoadServoConfig() *ServoConfig {
 		GitHubRepo:  githubRepo,
 		Apps:        apps,
 		Tools:       tools,
+		HasDocker:   hasDocker,
 	}
 }
 
@@ -145,4 +149,21 @@ func detectGitHubRepo(rootDir string) string {
 	// Try to read .git/config or use git command
 	// For now, return empty - can be enhanced later
 	return ""
+}
+
+func detectDockerCompose(rootDir string) bool {
+	composeFiles := []string{
+		"docker-compose.yml",
+		"docker-compose.yaml",
+		"compose.yml",
+		"compose.yaml",
+	}
+
+	for _, file := range composeFiles {
+		if _, err := os.Stat(filepath.Join(rootDir, file)); err == nil {
+			return true
+		}
+	}
+
+	return false
 }
