@@ -98,19 +98,8 @@ func BuildMainMenu(cfg *config.ServoConfig) *MenuContext {
 		MenuItem{
 			Name:       "Settings",
 			Icon:       "[SETTINGS]",
-			Type:       MenuTypeSettings,
-		},
-		MenuItem{
-			Name:       "Configuration",
-			Icon:       "[CONFIG]",
 			Type:       MenuTypeSubmenu,
-			SubmenuKey: "config",
-		},
-		MenuItem{
-			Name:       "Help & Docs",
-			Icon:       "[HELP]",
-			Type:       MenuTypeSubmenu,
-			SubmenuKey: "help",
+			SubmenuKey: "settings",
 		},
 		MenuItem{
 			Name: "Exit",
@@ -144,6 +133,8 @@ func BuildSubmenu(parentItem MenuItem, cfg *config.ServoConfig) *MenuContext {
 		return BuildDockerMenu(cfg)
 	case "dashboard":
 		return BuildDashboardMenu(cfg)
+	case "settings":
+		return BuildSettingsMainMenu(cfg)
 	case "help":
 		return BuildHelpMenu(cfg)
 	case "config":
@@ -440,6 +431,9 @@ func GetToolIcon(toolName string) string {
 	if strings.Contains(name, "cli") {
 		return "[CLI]"
 	}
+	if strings.Contains(name, "turso") || strings.Contains(name, "db") {
+		return "[TURSO]"
+	}
 
 	// Default tool icon
 	return "[TOOL]"
@@ -453,6 +447,38 @@ func BuildDashboardMenu(cfg *config.ServoConfig) *MenuContext {
 				Name: "View Dashboard",
 				Icon: "[VIEW]",
 				Type: MenuTypeUtilityAction,
+			},
+			{
+				Name: "Back",
+				Icon: "[BACK]",
+				Type: MenuTypeSubmenu,
+			},
+		},
+	}
+}
+
+// BuildSettingsMainMenu creates a consolidated settings menu that groups
+// theme settings, configuration, and help into a single submenu
+func BuildSettingsMainMenu(cfg *config.ServoConfig) *MenuContext {
+	return &MenuContext{
+		Title: "Settings",
+		Items: []MenuItem{
+			{
+				Name: "Theme",
+				Icon: "[THEME]",
+				Type: MenuTypeSettings,
+			},
+			{
+				Name:       "Configuration",
+				Icon:       "[CONFIG]",
+				Type:       MenuTypeSubmenu,
+				SubmenuKey: "config",
+			},
+			{
+				Name:       "Help & Docs",
+				Icon:       "[HELP]",
+				Type:       MenuTypeSubmenu,
+				SubmenuKey: "help",
 			},
 			{
 				Name: "Back",

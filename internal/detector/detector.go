@@ -45,7 +45,9 @@ type DiscoveredApp struct {
 func DetectProjectStructure(rootDir string) (*ProjectStructure, error) {
 	rootPkg, err := readPackageJSON(filepath.Join(rootDir, "package.json"))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read root package.json: %w", err)
+		// Don't fail if package.json is missing, just proceed with nil rootPkg
+		// This allows running in non-Node projects (like this Go repo)
+		rootPkg = nil
 	}
 
 	pm := detectPackageManager(rootDir, rootPkg)
@@ -111,7 +113,7 @@ func readPackageJSON(path string) (*PackageJSON, error) {
 
 func detectPackageManager(rootDir string, rootPkg *PackageJSON) string {
 	// Check packageManager field first
-	if rootPkg.PackageManager != "" {
+	if rootPkg != nil && rootPkg.PackageManager != "" {
 		if strings.HasPrefix(rootPkg.PackageManager, "bun") {
 			return "bun"
 		}
@@ -147,12 +149,12 @@ func detectPackageManager(rootDir string, rootPkg *PackageJSON) string {
 
 func detectMonorepo(rootDir string, rootPkg *PackageJSON) bool {
 	// Check for workspaces field
-	if len(rootPkg.Workspaces) > 0 {
+	if rootPkg != nil && len(rootPkg.Workspaces) > 0 {
 		return true
 	}
 
 	// Check for common monorepo directories
-	monorepoDirs := []string{"apps", "packages"}
+	monorepoDirs := []string{"apps", "packages", "tools"}
 	for _, dir := range monorepoDirs {
 		if dirExists(filepath.Join(rootDir, dir)) {
 			return true
@@ -174,30 +176,33 @@ func getWorkspaceDirectories(rootDir string, rootPkg *PackageJSON) []string {
 	dirs := []string{}
 
 	// Parse workspace patterns
-	for _, pattern := range rootPkg.Workspaces {
-		// Remove trailing wildcard
-		basePattern := strings.TrimSuffix(pattern, "/*")
-		basePattern = strings.TrimSuffix(basePattern, "*")
+	// Parse workspace patterns
+	if rootPkg != nil {
+		for _, pattern := range rootPkg.Workspaces {
+			// Remove trailing wildcard
+			basePattern := strings.TrimSuffix(pattern, "/*")
+			basePattern = strings.TrimSuffix(basePattern, "*")
 
-		// Common patterns: "apps/*", "packages/*"
-		if strings.Contains(pattern, "*") {
-			baseDir := filepath.Join(rootDir, basePattern)
-			if entries, err := os.ReadDir(baseDir); err == nil {
-				for _, entry := range entries {
-					if entry.IsDir() {
-						dirs = append(dirs, filepath.Join(basePattern, entry.Name()))
+			// Common patterns: "apps/*", "packages/*"
+			if strings.Contains(pattern, "*") {
+				baseDir := filepath.Join(rootDir, basePattern)
+				if entries, err := os.ReadDir(baseDir); err == nil {
+					for _, entry := range entries {
+						if entry.IsDir() {
+							dirs = append(dirs, filepath.Join(basePattern, entry.Name()))
+						}
 					}
 				}
+			} else {
+				// Direct path
+				dirs = append(dirs, pattern)
 			}
-		} else {
-			// Direct path
-			dirs = append(dirs, pattern)
 		}
 	}
 
 	// Fallback: scan common directories
 	if len(dirs) == 0 {
-		for _, commonDir := range []string{"apps", "packages"} {
+		for _, commonDir := range []string{"apps", "packages", "tools"} {
 			fullPath := filepath.Join(rootDir, commonDir)
 			if entries, err := os.ReadDir(fullPath); err == nil {
 				for _, entry := range entries {
@@ -332,7 +337,7 @@ func discoverToolsFromDir(rootDir, relDir string, pm string) []DiscoveredTool {
 	}
 
 	// Check for common tool scripts
-	toolScripts := []string{"seed", "seed-cli", "seed-quick", "seeder"}
+	toolScripts := []string{"seed", "seed-cli", "seed-quick", "seeder", "generate-db", "create-db", "delete-dbs", "list-dbs"}
 	tools := []DiscoveredTool{}
 
 	if pkg.Scripts != nil {

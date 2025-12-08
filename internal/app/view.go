@@ -542,3 +542,57 @@ func (m Model) viewDeploying() string {
 
 	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
+
+// renderProcessStatusBar renders a status bar showing running processes with shortcuts
+func (m Model) renderProcessStatusBar() string {
+	if len(m.runningOrder) == 0 {
+		return ""
+	}
+
+	var parts []string
+	parts = append(parts, DimStyle.Render("Running:"))
+
+	for i, key := range m.runningOrder {
+		if i >= 9 { // Only show first 9 processes (Shift+1 to Shift+9)
+			break
+		}
+		rp := m.runningProcesses[key]
+		if rp == nil {
+			continue
+		}
+
+		// Create status indicator
+		statusIcon := "●"
+		var statusStyle lipgloss.Style
+		if rp.Port != "" {
+			statusStyle = SuccessStyle
+		} else {
+			statusStyle = InfoStyle
+		}
+
+		// Truncate name if too long
+		name := rp.Name
+		if len(name) > 15 {
+			name = name[:12] + "..."
+		}
+
+		// Format: [!1] ● Name (:port)
+		shortcutKey := KeyStyle.Render(fmt.Sprintf("!%d", i+1))
+		portInfo := ""
+		if rp.Port != "" {
+			portInfo = DimStyle.Render(fmt.Sprintf(":%s", rp.Port))
+		}
+		processInfo := fmt.Sprintf("%s %s %s%s",
+			shortcutKey,
+			statusStyle.Render(statusIcon),
+			DimStyle.Render(name),
+			portInfo,
+		)
+		parts = append(parts, processInfo)
+	}
+
+	statusContent := strings.Join(parts, "  ")
+
+	// Apply status bar style with full width
+	return ProcessStatusBarStyle.Width(m.width - 4).Render(statusContent)
+}

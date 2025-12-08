@@ -142,6 +142,16 @@ func isRepoRoot(path string) bool {
 		return true
 	}
 
+	// Check for go.mod (Go project)
+	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+		return true
+	}
+
+	// Check for Cargo.toml (Rust project)
+	if _, err := os.Stat(filepath.Join(path, "Cargo.toml")); err == nil {
+		return true
+	}
+
 	return false
 }
 

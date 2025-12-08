@@ -344,11 +344,30 @@ func (m Model) updateMenu(msg tea.Msg) (tea.Model, tea.Cmd) {
 			selectedItem := m.currentMenu.Items[m.currentMenu.Cursor]
 			return m.handleMenuSelection(selectedItem)
 		default:
-			if len(msg.String()) == 1 && msg.String()[0] >= '1' && msg.String()[0] <= '9' {
-				index := int(msg.String()[0]-'0') - 1
+			key := msg.String()
+			// Handle number keys (1-9) for menu selection
+			if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
+				index := int(key[0]-'0') - 1
 				if index >= 0 && index < len(m.currentMenu.Items) {
 					selectedItem := m.currentMenu.Items[index]
 					return m.handleMenuSelection(selectedItem)
+				}
+			}
+			// Handle Shift+1-9 (shows as !, @, #, $, %, ^, &, *, () for jumping to processes
+			processShortcuts := map[string]int{
+				"!": 0, "@": 1, "#": 2, "$": 3, "%": 4,
+				"^": 5, "&": 6, "*": 7, "(": 8,
+			}
+			if processIndex, ok := processShortcuts[key]; ok {
+				if processIndex < len(m.runningOrder) {
+					processKey := m.runningOrder[processIndex]
+					if rp, exists := m.runningProcesses[processKey]; exists && rp.Process != nil {
+						m.serverProcess = rp.Process
+						m.activeLogProcess = rp
+						m.outputOffset = 0
+						m.state = StateProcessLogs
+						return m, nil
+					}
 				}
 			}
 		}
@@ -1109,45 +1128,57 @@ func (m Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) View() string {
+	var content string
+
 	switch m.state {
 	case StateMenu:
-		return m.viewMenu()
+		content = m.viewMenu()
 	case StateRunning:
-		return m.viewRunning()
+		content = m.viewRunning()
 	case StateBuilding:
-		return m.viewBuilding()
+		content = m.viewBuilding()
 	case StateDeploying:
-		return m.viewDeploying()
+		content = m.viewDeploying()
 	case StateToolRunning:
-		return m.viewTool()
+		content = m.viewTool()
 	case StateDirPicker:
 		if m.dirPicker != nil {
-			return m.dirPicker.View()
+			return m.dirPicker.View() // Don't add status bar to dir picker
 		}
 		return ""
 	case StateHelp:
-		return m.viewHelp()
+		content = m.viewHelp()
 	case StateProcessDashboard:
-		return m.viewProcessDashboard()
+		content = m.viewProcessDashboard()
 	case StateSettings:
-		return m.viewSettings()
+		content = m.viewSettings()
 	case StateDockerLogs:
-		return m.viewDockerLogs()
+		content = m.viewDockerLogs()
 	case StateProcessLogs:
-		return m.viewProcessLogs()
+		content = m.viewProcessLogs()
 	case StateTerminal:
-		return m.viewTerminal()
+		content = m.viewTerminal()
 	case StateAI:
-		return m.viewAI()
+		content = m.viewAI()
 	case StateConfigView:
-		return m.viewConfigView()
+		content = m.viewConfigView()
 	case StateConfigEdit:
-		return m.viewConfigEdit()
+		content = m.viewConfigEdit()
 	case StateConfigAdd:
-		return m.viewConfigAdd()
+		content = m.viewConfigAdd()
+	default:
+		return ""
 	}
 
-	return ""
+	// Add process status bar at the bottom for menu and help states
+	if m.state == StateMenu || m.state == StateHelp {
+		statusBar := m.renderProcessStatusBar()
+		if statusBar != "" {
+			content = content + "\n" + statusBar
+		}
+	}
+
+	return content
 }
 
 func (m *Model) handleServerOutput(msg process.ServerOutputMsg) tea.Cmd {
