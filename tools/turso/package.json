@@ -1,0 +1,14 @@
+{
+  "name": "turso-db-generator",
+  "version": "1.0.0",
+  "description": "Turso database generator and management tool",
+  "scripts": {
+    "generate-db": "python3 generate-turso-db.py",
+    "create-db": "python3 generate-turso-db.py --interactive",
+    "delete-dbs": "python3 generate-turso-db.py --delete-interactive",
+    "list-dbs": "python3 generate-turso-db.py --list-all"
+  },
+  "keywords": ["turso", "database", "sqlite", "generator"],
+  "author": "",
+  "license": "MIT"
+}

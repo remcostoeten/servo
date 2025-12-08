@@ -69,6 +69,9 @@ var (
 
 	KeyDescStyle lipgloss.Style
 
+	// Process status bar style (shows running processes at bottom)
+	ProcessStatusBarStyle lipgloss.Style
+
 	// Color exports for use in other packages
 	SuccessColor lipgloss.Color
 	ErrorColor   lipgloss.Color
@@ -198,6 +201,14 @@ func RebuildStyles(t theme.Theme) {
 
 	KeyDescStyle = lipgloss.NewStyle().
 		Foreground(textMuted)
+
+	// Process status bar style for showing running processes
+	ProcessStatusBarStyle = lipgloss.NewStyle().
+		Foreground(textSecondary).
+		Background(cardBg).
+		Padding(0, 2).
+		Border(lipgloss.NormalBorder(), true, false, false, false).
+		BorderForeground(borderColor)
 
 	// Update exported colors
 	SuccessColor = successColor
