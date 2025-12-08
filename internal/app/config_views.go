@@ -66,7 +66,7 @@ func (m Model) viewConfigView() string {
 
 	// Split into lines and show in a box
 	lines := strings.Split(contentStr, "\n")
-	outputBox := OutputBoxStyle.Render(strings.Join(lines, "\n"))
+	outputBox := GetResponsiveOutputBoxStyle(m.width, m.height).Render(strings.Join(lines, "\n"))
 	s.WriteString(outputBox)
 	s.WriteString("\n\n")
 

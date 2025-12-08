@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // UserPreferences stores user-specific settings
 type UserPreferences struct {
-	Theme string `json:"theme"` // Theme name (e.g., "dark-monochrome", "catppuccin", "jackolantern")
+	Theme          string `json:"theme"`          // Theme name (e.g., "dark-monochrome", "catppuccin", "jackolantern")
+	PersistentLogs bool   `json:"persistentLogs"` // Enable writing process logs to disk
 }
 
 // GetPreferencesPath returns the path to the preferences file
@@ -26,7 +29,8 @@ func LoadPreferences(rootDir string) *UserPreferences {
 	if err != nil {
 		// Return default preferences if file doesn't exist
 		return &UserPreferences{
-			Theme: "dark-monochrome", // Default theme
+			Theme:          "dark-monochrome", // Default theme
+			PersistentLogs: false,
 		}
 	}
 
@@ -34,7 +38,8 @@ func LoadPreferences(rootDir string) *UserPreferences {
 	if err := json.Unmarshal(data, &prefs); err != nil {
 		// Return default preferences if JSON is invalid
 		return &UserPreferences{
-			Theme: "dark-monochrome",
+			Theme:          "dark-monochrome",
+			PersistentLogs: false,
 		}
 	}
 
@@ -61,3 +66,17 @@ func SavePreferences(rootDir string, prefs *UserPreferences) error {
 	return os.WriteFile(prefsPath, data, 0644)
 }
 
+// SavePreferencesErrorMsg is a message to indicate an error while saving preferences
+type SavePreferencesErrorMsg struct{ Err error }
+
+func (e SavePreferencesErrorMsg) Error() string { return e.Err.Error() }
+
+// SavePreferencesCmd saves user preferences to disk asynchronously
+func SavePreferencesCmd(rootDir string, prefs UserPreferences) tea.Cmd {
+	return func() tea.Msg {
+		if err := SavePreferences(rootDir, &prefs); err != nil {
+			return SavePreferencesErrorMsg{Err: err}
+		}
+		return nil
+	}
+}

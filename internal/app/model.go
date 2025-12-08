@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"servo/internal/commands"
 	"servo/internal/config"
+	"servo/internal/docker"
 	"servo/internal/kill"
 	"servo/internal/menu"
 	"servo/internal/process"
@@ -33,6 +34,8 @@ const (
 	StateConfigView
 	StateConfigEdit
 	StateConfigAdd
+	StateDockerLogs
+	StateProcessLogs
 )
 
 type StatusLevel int
@@ -44,10 +47,13 @@ const (
 )
 
 type RunningProcess struct {
-	Name    string
-	Port    string
-	Process *process.ServerProcess
-	WorkDir string
+	Key      string
+	Name     string
+	Port     string
+	Process  *process.ServerProcess
+	WorkDir  string
+	LogFile  string
+	Detached bool
 }
 
 type Model struct {
@@ -62,16 +68,18 @@ type Model struct {
 	dirPicker        *DirPickerModel
 	pendingTool      *menu.MenuItem
 	runningProcesses map[string]*RunningProcess
+	runningOrder     []string
 	statusMessage    string
 	statusState      StatusLevel
 	width            int
 	height           int
+	processOutput    []string
 	outputOffset     int
 	outputFilter     string
 	showHelp         bool
 	loggingEnabled   bool
-	logFile          string
 	settingsCursor   int
+	dashboardCursor  int
 	// Terminal mode fields
 	terminalInput      string
 	terminalOutput     []string
@@ -83,6 +91,10 @@ type Model struct {
 	aiPromptPrefilled string
 	// Config add form
 	configAddForm *ConfigAddForm
+	// Docker status lines (ps output)
+	dockerStatus []string
+	// Process logs view
+	activeLogProcess *RunningProcess
 }
 
 type ConfigAddForm struct {
@@ -148,12 +160,15 @@ func InitialModel(cfg *config.ServoConfig) Model {
 		currentMenu:        mainMenu,
 		statusState:        StatusLevelInfo,
 		runningProcesses:   make(map[string]*RunningProcess),
-		loggingEnabled:     false,
+		runningOrder:       make([]string, 0),
+		loggingEnabled:     prefs.PersistentLogs,
 		settingsCursor:     0,
+		processOutput:      make([]string, 0),
 		terminalOutput:     make([]string, 0),
 		terminalHistory:    make([]string, 0),
 		terminalHistoryIdx: -1,
 		aiModeChoice:       0,
+		dockerStatus:       make([]string, 0),
 	}
 }
 
@@ -170,43 +185,70 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clearStatusMessageMsg:
 		m.statusMessage = ""
 		return m, nil
+	case config.SavePreferencesErrorMsg:
+		m.statusState = StatusLevelError
+		m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Failed to save theme: %v", msg))
+		return m, nil
 	}
 
+	var cmds []tea.Cmd
+
+	switch msg := msg.(type) {
+	case process.ServerOutputMsg:
+		if cmd := m.handleServerOutput(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case process.ServerExitedMsg:
+		m.handleServerExit(msg)
+	case process.ServerErrorMsg:
+		m.handleServerError(msg)
+	}
+
+	var stateCmd tea.Cmd
 	switch m.state {
 	case StateMenu:
 		if m.showHelp {
-			return m.updateHelp(msg)
+			m, stateCmd = m.updateHelp(msg)
+		} else {
+			m, stateCmd = m.updateMenu(msg)
 		}
-		return m.updateMenu(msg)
 	case StateRunning:
-		return m.updateRunning(msg)
+		m, stateCmd = m.updateRunning(msg)
 	case StateBuilding:
-		return m.updateBuilding(msg)
+		m, stateCmd = m.updateBuilding(msg)
 	case StateDeploying:
-		return m.updateDeploying(msg)
+		m, stateCmd = m.updateDeploying(msg)
 	case StateToolRunning:
-		return m.updateToolRunning(msg)
+		m, stateCmd = m.updateToolRunning(msg)
 	case StateDirPicker:
-		return m.updateDirPicker(msg)
+		m, stateCmd = m.updateDirPicker(msg)
 	case StateHelp:
-		return m.updateHelp(msg)
+		m, stateCmd = m.updateHelp(msg)
 	case StateProcessDashboard:
-		return m.updateProcessDashboard(msg)
+		m, stateCmd = m.updateProcessDashboard(msg)
 	case StateSettings:
-		return m.updateSettings(msg)
+		m, stateCmd = m.updateSettings(msg)
+	case StateDockerLogs:
+		m, stateCmd = m.updateDockerLogs(msg)
+	case StateProcessLogs:
+		m, stateCmd = m.updateProcessLogs(msg)
 	case StateTerminal:
-		return m.updateTerminal(msg)
+		m, stateCmd = m.updateTerminal(msg)
 	case StateAI:
-		return m.updateAI(msg)
+		m, stateCmd = m.updateAI(msg)
 	case StateConfigView:
-		return m.updateConfigView(msg)
+		m, stateCmd = m.updateConfigView(msg)
 	case StateConfigEdit:
-		return m.updateConfigEdit(msg)
+		m, stateCmd = m.updateConfigEdit(msg)
 	case StateConfigAdd:
-		return m.updateConfigAdd(msg)
+		m, stateCmd = m.updateConfigAdd(msg)
 	}
 
-	return m, nil
+	if stateCmd != nil {
+		cmds = append(cmds, stateCmd)
+	}
+
+	return m, tea.Batch(cmds...)
 }
 
 func (m Model) updateMenu(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -316,6 +358,7 @@ func (m Model) handleMenuSelection(item menu.MenuItem) (tea.Model, tea.Cmd) {
 		m.state = StateRunning
 		m.statusMessage = ""
 		m.outputOffset = 0
+		m.processOutput = make([]string, 0) // Clear previous output
 		proc := process.NewServerProcess(
 			item.Action.Command,
 			item.Action.Args,
@@ -324,45 +367,50 @@ func (m Model) handleMenuSelection(item menu.MenuItem) (tea.Model, tea.Cmd) {
 		m.serverProcess = proc
 
 		// Track running process
-		processKey := item.Name
-		m.runningProcesses[processKey] = &RunningProcess{
+		processKey := m.newProcessKey(item.Name)
+		rp := &RunningProcess{
+			Key:     processKey,
 			Name:    item.Name,
 			Process: proc,
 			WorkDir: item.Action.WorkDir,
 		}
-
-		// Enable logging if configured
 		if m.loggingEnabled {
-			logFile := filepath.Join(m.config.RootDir, ".servo", fmt.Sprintf("%s.log", strings.ReplaceAll(processKey, " ", "_")))
-			os.MkdirAll(filepath.Dir(logFile), 0755)
-			proc.SetLogFile(logFile)
+			if logPath, err := m.enableProcessLogging(proc, item.Name); err == nil {
+				rp.LogFile = logPath
+			} else {
+				m.statusState = StatusLevelError
+				m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Failed to enable logging: %v", err))
+			}
 		}
+		m.trackRunningProcess(processKey, rp)
 
-		return m, m.serverProcess.Start()
+		return m, process.StartServerProcess(m.serverProcess)
 
 	case menu.MenuTypeBuildAction:
 		// Start build
 		m.state = StateBuilding
 		m.statusMessage = ""
+		m.processOutput = make([]string, 0) // Clear previous output
 		m.buildProcess = process.NewBuildProcess(
 			item.Action.Command,
 			item.Action.Args,
 			item.Action.WorkDir,
 			item.Name,
 		)
-		return m, m.buildProcess.Start()
+		return m, process.StartBuildProcess(m.buildProcess)
 
 	case menu.MenuTypeDeployAction:
 		// Start deploy
 		m.state = StateDeploying
 		m.statusMessage = ""
+		m.processOutput = make([]string, 0) // Clear previous output
 		m.buildProcess = process.NewBuildProcess(
 			item.Action.Command,
 			item.Action.Args,
 			item.Action.WorkDir,
 			item.Name,
 		)
-		return m, m.buildProcess.Start()
+		return m, process.StartBuildProcess(m.buildProcess)
 
 	case menu.MenuTypeToolAction:
 		// Show directory picker first
@@ -398,6 +446,25 @@ func (m Model) handleMenuSelection(item menu.MenuItem) (tea.Model, tea.Cmd) {
 		m.statusState = StatusLevelSuccess
 		m.statusMessage = formatStatusMessage("[ok]", result)
 		return m, nil
+	case menu.MenuTypeDockerLogs:
+		if item.Action == nil {
+			m.statusState = StatusLevelError
+			m.statusMessage = formatStatusMessage("[error]", "No docker logs command configured")
+			return m, nil
+		}
+
+		m.state = StateDockerLogs
+		m.statusMessage = ""
+		m.outputOffset = 0
+		m.processOutput = make([]string, 0)
+		m.serverProcess = process.NewServerProcess(
+			item.Action.Command,
+			item.Action.Args,
+			item.Action.WorkDir,
+		)
+		m.refreshDockerStatus()
+
+		return m, process.StartServerProcess(m.serverProcess)
 
 	case menu.MenuTypeSettings:
 		m.state = StateSettings
@@ -443,27 +510,22 @@ func (m Model) handleMenuSelection(item menu.MenuItem) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			if m.serverProcess != nil {
 				m.serverProcess.Stop()
-				// Remove from running processes
-				for key, proc := range m.runningProcesses {
-					if proc.Process == m.serverProcess {
-						delete(m.runningProcesses, key)
-						break
-					}
-				}
+				// The ServerExitedMsg will handle cleanup
 			}
 			m.state = StateMenu
-			m.serverProcess = nil
 			return m, nil
 
 		case "o", "O":
-			if m.serverProcess != nil && m.serverProcess.Port != "" {
-				return m, tea.Batch(commands.OpenBrowser(m.serverProcess.Port), process.WaitForServerOutput())
+			if m.serverProcess != nil && m.serverProcess.GetPort() != "" {
+				cmds = append(cmds, commands.OpenBrowser(m.serverProcess.GetPort()))
 			}
 
 		case "r", "R":
@@ -474,22 +536,28 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.serverProcess.Args,
 					m.serverProcess.WorkDir,
 				)
-				return m, m.serverProcess.Start()
+				m.processOutput = make([]string, 0) // Clear output
+				cmds = append(cmds, process.StartServerProcess(m.serverProcess))
 			}
 
 		case "p", "P":
 			if m.serverProcess != nil {
-				return m, tea.Batch(
-					commands.PromptInstallPackage("bun", m.serverProcess.WorkDir),
-					process.WaitForServerOutput(),
-				)
+				cmds = append(cmds, commands.PromptInstallPackage("bun", m.serverProcess.WorkDir))
 			}
 
 		case "g", "G":
-			return m, tea.Batch(
-				commands.OpenGitHubRepo(m.config.GitHubRepo),
-				process.WaitForServerOutput(),
-			)
+			cmds = append(cmds, commands.OpenGitHubRepo(m.config.GitHubRepo))
+		case "b", "B":
+			if m.serverProcess != nil {
+				if _, rp := m.runningProcessFor(m.serverProcess); rp != nil {
+					rp.Detached = true
+				}
+				m.serverProcess = nil
+				m.state = StateMenu
+				m.statusState = StatusLevelInfo
+				m.statusMessage = formatStatusMessage("[info]", "Process running in background. Use Dashboard to manage it.")
+				return m, nil
+			}
 
 		case "h", "H", "?":
 			m.showHelp = !m.showHelp
@@ -528,28 +596,157 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case process.ServerOutputMsg:
 		if m.serverProcess != nil {
-			if line := string(msg); line != "" {
-				m.serverProcess.AddOutput(line)
-			}
-			return m, process.WaitForServerOutput()
+			m.processOutput = append(m.processOutput, msg.Line)
+			m.serverProcess.DetectAndSetPort(msg.Line)
+		}
+
+	case process.ServerExitedMsg:
+		m.statusState = StatusLevelInfo
+		if msg.Err != nil {
+			m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Process exited: %v", msg.Err))
+		} else {
+			m.statusMessage = formatStatusMessage("[info]", "Process exited")
+		}
+		m.serverProcess = nil
+
+	case process.ServerErrorMsg:
+		if m.serverProcess != nil {
+			line := fmt.Sprintf("[error] %v", msg.Err)
+			m.processOutput = append(m.processOutput, line)
+			m.statusState = StatusLevelError
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
+		}
+
+	case commands.FilterUpdateMsg:
+		m.outputFilter = strings.TrimSpace(string(msg))
+		m.outputOffset = 0
+		if m.outputFilter != "" {
+			m.statusState = StatusLevelInfo
+			m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Output filtered by \"%s\"", m.outputFilter))
+		} else {
+			m.statusMessage = ""
 		}
 		return m, nil
+	}
 
-	case process.ServerPortMsg:
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) updateDockerLogs(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "q", "esc", "backspace":
+			if m.serverProcess != nil {
+				m.serverProcess.Stop()
+			}
+			m.serverProcess = nil
+			m.state = StateMenu
+			return m, nil
+
+		case "s", "S":
+			m.refreshDockerStatus()
+			return m, nil
+
+		case "up", "k":
+			if m.outputOffset > 0 {
+				m.outputOffset--
+			}
+			return m, nil
+
+		case "down", "j":
+			m.outputOffset++
+			return m, nil
+
+		case "home":
+			m.outputOffset = 0
+			return m, nil
+
+		case "/":
+			return m, commands.PromptFilter()
+		}
+
+	case process.ServerOutputMsg:
 		if m.serverProcess != nil {
-			m.serverProcess.Port = string(msg)
-			return m, process.WaitForServerOutput()
+			m.processOutput = append(m.processOutput, msg.Line)
+		}
+
+	case process.ServerExitedMsg:
+		m.serverProcess = nil
+		m.state = StateMenu
+		m.statusState = StatusLevelInfo
+		if msg.Err != nil {
+			m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Log stream ended: %v", msg.Err))
+		} else {
+			m.statusMessage = formatStatusMessage("[info]", "Log stream ended")
 		}
 		return m, nil
 
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
-			m.serverProcess.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
+			line := fmt.Sprintf("[error] %v", msg.Err)
+			m.processOutput = append(m.processOutput, line)
 			m.statusState = StatusLevelError
-			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
-			return m, process.WaitForServerOutput()
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Docker logs error: %v", msg.Err))
+		}
+
+	case commands.FilterUpdateMsg:
+		m.outputFilter = strings.TrimSpace(string(msg))
+		m.outputOffset = 0
+		if m.outputFilter != "" {
+			m.statusState = StatusLevelInfo
+			m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Output filtered by \"%s\"", m.outputFilter))
+		} else {
+			m.statusMessage = ""
 		}
 		return m, nil
+	}
+
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) updateProcessLogs(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.activeLogProcess == nil || m.activeLogProcess.Process == nil {
+		m.state = StateProcessDashboard
+		return m, nil
+	}
+
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "q", "esc", "backspace":
+			m.activeLogProcess = nil
+			m.state = StateProcessDashboard
+			return m, nil
+
+		case "up", "k":
+			if m.outputOffset > 0 {
+				m.outputOffset--
+			}
+			return m, nil
+
+		case "down", "j":
+			m.outputOffset++
+			return m, nil
+
+		case "home":
+			m.outputOffset = 0
+			return m, nil
+
+		case "r", "R":
+			if cmd := m.restartRunningProcess(m.activeLogProcess); cmd != nil {
+				return m, cmd
+			}
+
+		case "x", "X", "s", "S":
+			m.stopRunningProcess(m.activeLogProcess)
+			return m, nil
+
+		case "/":
+			return m, commands.PromptFilter()
+		}
 
 	case commands.FilterUpdateMsg:
 		m.outputFilter = strings.TrimSpace(string(msg))
@@ -567,24 +764,30 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateBuilding(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+
 	switch msg := msg.(type) {
 	case process.BuildOutputMsg:
-		// Check if build is complete
 		if m.buildProcess != nil {
-			if m.buildProcess.IsDone() {
-				// Wait a bit before returning to menu so user can see result
-				if m.buildProcess.HasError() {
-					return m, tea.Tick(time.Second*3, func(t time.Time) tea.Msg {
-						return process.ReturnToMenuMsg{}
-					})
-				}
-				return m, tea.Tick(time.Second*2, func(t time.Time) tea.Msg {
-					return process.ReturnToMenuMsg{}
-				})
-			}
+			m.buildProcess.AddOutput(msg.Line)
+			m.processOutput = append(m.processOutput, msg.Line)
+			cmds = append(cmds, process.ReadBuildPipeCmd(msg.Pipe)) // Continue streaming
 		}
-		// Keep polling for output
-		return m, process.WaitForBuildOutput()
+
+	case process.BuildExitedMsg:
+		if msg.Err != nil {
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Build failed: %v", msg.Err))
+			// Wait longer on error so user can see the message
+			cmds = append(cmds, tea.Tick(time.Second*3, func(t time.Time) tea.Msg {
+				return process.ReturnToMenuMsg{}
+			}))
+		} else {
+			m.statusMessage = formatStatusMessage("[ok]", "Build complete!")
+			cmds = append(cmds, tea.Tick(time.Second*2, func(t time.Time) tea.Msg {
+				return process.ReturnToMenuMsg{}
+			}))
+		}
+		m.buildProcess = nil
 
 	case process.ReturnToMenuMsg:
 		m.state = StateMenu
@@ -602,7 +805,7 @@ func (m Model) updateBuilding(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	return m, nil
+	return m, tea.Batch(cmds...)
 }
 
 func (m Model) updateDeploying(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -651,13 +854,7 @@ func (m Model) updateToolRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+c", "q", "esc":
 			if m.serverProcess != nil {
 				m.serverProcess.Stop()
-				// Remove from running processes
-				for key, proc := range m.runningProcesses {
-					if proc.Process == m.serverProcess {
-						delete(m.runningProcesses, key)
-						break
-					}
-				}
+				m.removeRunningProcessByProcess(m.serverProcess)
 			}
 			m.state = StateMenu
 			m.serverProcess = nil
@@ -706,13 +903,6 @@ func (m Model) updateToolRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case process.ServerPortMsg:
-		if m.serverProcess != nil {
-			m.serverProcess.Port = string(msg)
-			return m, process.WaitForServerOutput()
-		}
-		return m, nil
-
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
 			m.serverProcess.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
@@ -754,20 +944,52 @@ func (m Model) updateProcessDashboard(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "q", "esc":
+		case "q", "esc", "backspace":
 			m.state = StateMenu
 			return m, nil
-		case "s", "S":
-			// Stop all processes
+
+		case "up", "k":
+			if m.dashboardCursor > 0 {
+				m.dashboardCursor--
+			}
+			return m, nil
+
+		case "down", "j":
+			if m.dashboardCursor < len(m.runningOrder)-1 {
+				m.dashboardCursor++
+			}
+			return m, nil
+
+		case "enter", "l", "L":
+			if rp := m.getDashboardSelection(); rp != nil {
+				m.activeLogProcess = rp
+				m.state = StateProcessLogs
+				m.outputOffset = 0
+				m.outputFilter = ""
+				return m, nil
+			}
+
+		case "r", "R":
+			if rp := m.getDashboardSelection(); rp != nil {
+				if cmd := m.restartRunningProcess(rp); cmd != nil {
+					return m, cmd
+				}
+			}
+
+		case "x", "X":
+			if rp := m.getDashboardSelection(); rp != nil {
+				m.stopRunningProcess(rp)
+				return m, nil
+			}
+
+		case "S":
 			for _, proc := range m.runningProcesses {
 				if proc.Process != nil {
 					proc.Process.Stop()
 				}
 			}
-			m.runningProcesses = make(map[string]*RunningProcess)
 			m.statusState = StatusLevelSuccess
-			m.statusMessage = formatStatusMessage("[ok]", "All processes stopped")
-			m.state = StateMenu
+			m.statusMessage = formatStatusMessage("[ok]", "Stopping all processes...")
 			return m, nil
 		}
 	}
@@ -803,20 +1025,26 @@ func (m Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.currentTheme = selectedTheme
 				m.preferences.Theme = string(selectedTheme.Name)
 
-				// Save preferences
-				if err := config.SavePreferences(m.config.RootDir, m.preferences); err != nil {
-					m.statusState = StatusLevelError
-					m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Failed to save theme: %v", err))
-				} else {
-					m.statusState = StatusLevelSuccess
-					m.statusMessage = formatStatusMessage("[ok]", fmt.Sprintf("Theme changed to %s", selectedTheme.DisplayName))
-				}
+				// Optimistically update status and save in background
+				m.statusState = StatusLevelSuccess
+				m.statusMessage = formatStatusMessage("[ok]", fmt.Sprintf("Theme changed to %s", selectedTheme.DisplayName))
 
 				// Rebuild styles with new theme
 				RebuildStyles(m.currentTheme)
 
-				return m, nil
+				return m, config.SavePreferencesCmd(m.config.RootDir, *m.preferences)
 			}
+
+		case "l", "L":
+			m.loggingEnabled = !m.loggingEnabled
+			m.preferences.PersistentLogs = m.loggingEnabled
+			state := "disabled"
+			if m.loggingEnabled {
+				state = "enabled"
+			}
+			m.statusState = StatusLevelSuccess
+			m.statusMessage = formatStatusMessage("[ok]", fmt.Sprintf("Persistent logs %s", state))
+			return m, config.SavePreferencesCmd(m.config.RootDir, *m.preferences)
 
 		default:
 			// Number key selection
@@ -830,19 +1058,14 @@ func (m Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.currentTheme = selectedTheme
 					m.preferences.Theme = string(selectedTheme.Name)
 
-					// Save preferences
-					if err := config.SavePreferences(m.config.RootDir, m.preferences); err != nil {
-						m.statusState = StatusLevelError
-						m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Failed to save theme: %v", err))
-					} else {
-						m.statusState = StatusLevelSuccess
-						m.statusMessage = formatStatusMessage("[ok]", fmt.Sprintf("Theme changed to %s", selectedTheme.DisplayName))
-					}
+					// Optimistically update status and save in background
+					m.statusState = StatusLevelSuccess
+					m.statusMessage = formatStatusMessage("[ok]", fmt.Sprintf("Theme changed to %s", selectedTheme.DisplayName))
 
 					// Rebuild styles with new theme
 					RebuildStyles(m.currentTheme)
 
-					return m, nil
+					return m, config.SavePreferencesCmd(m.config.RootDir, *m.preferences)
 				}
 			}
 		}
@@ -873,6 +1096,10 @@ func (m Model) View() string {
 		return m.viewProcessDashboard()
 	case StateSettings:
 		return m.viewSettings()
+	case StateDockerLogs:
+		return m.viewDockerLogs()
+	case StateProcessLogs:
+		return m.viewProcessLogs()
 	case StateTerminal:
 		return m.viewTerminal()
 	case StateAI:
@@ -886,6 +1113,187 @@ func (m Model) View() string {
 	}
 
 	return ""
+}
+
+func (m *Model) handleServerOutput(msg process.ServerOutputMsg) tea.Cmd {
+	if msg.Process != nil {
+		msg.Process.AddOutput(msg.Line)
+		msg.Process.DetectAndSetPort(msg.Line)
+		if _, rp := m.runningProcessFor(msg.Process); rp != nil {
+			rp.Port = msg.Process.GetPort()
+		}
+	}
+	if msg.Process != nil && msg.Pipe != nil {
+		return process.ReadPipeCmd(msg.Process, msg.Pipe)
+	}
+	return nil
+}
+
+func (m *Model) handleServerExit(msg process.ServerExitedMsg) {
+	if msg.Process == nil {
+		return
+	}
+
+	if key, rp := m.runningProcessFor(msg.Process); rp != nil {
+		m.removeRunningProcessByKey(key)
+	}
+
+	if m.state == StateProcessLogs && m.activeLogProcess != nil && m.activeLogProcess.Process == msg.Process {
+		m.activeLogProcess = nil
+		m.state = StateProcessDashboard
+		if msg.Err != nil {
+			m.statusState = StatusLevelInfo
+			m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Process exited: %v", msg.Err))
+		} else {
+			m.statusState = StatusLevelInfo
+			m.statusMessage = formatStatusMessage("[info]", "Process exited")
+		}
+	}
+}
+
+func (m *Model) handleServerError(msg process.ServerErrorMsg) {
+	if msg.Process == nil || msg.Err == nil {
+		return
+	}
+	msg.Process.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
+	m.statusState = StatusLevelError
+	m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
+}
+
+func (m *Model) runningProcessFor(sp *process.ServerProcess) (string, *RunningProcess) {
+	if sp == nil {
+		return "", nil
+	}
+	for key, rp := range m.runningProcesses {
+		if rp.Process == sp {
+			return key, rp
+		}
+	}
+	return "", nil
+}
+
+func (m *Model) trackRunningProcess(key string, rp *RunningProcess) {
+	m.runningProcesses[key] = rp
+	m.runningOrder = append(m.runningOrder, key)
+	m.clampDashboardCursor()
+}
+
+func (m *Model) removeRunningProcessByKey(key string) {
+	if key == "" {
+		return
+	}
+	delete(m.runningProcesses, key)
+
+	filtered := make([]string, 0, len(m.runningOrder))
+	for _, existing := range m.runningOrder {
+		if existing != key {
+			filtered = append(filtered, existing)
+		}
+	}
+	m.runningOrder = filtered
+	m.clampDashboardCursor()
+}
+
+func (m *Model) removeRunningProcessByProcess(sp *process.ServerProcess) {
+	if key, rp := m.runningProcessFor(sp); rp != nil {
+		m.removeRunningProcessByKey(key)
+	}
+}
+
+func (m *Model) clampDashboardCursor() {
+	if len(m.runningOrder) == 0 {
+		m.dashboardCursor = 0
+		return
+	}
+	if m.dashboardCursor >= len(m.runningOrder) {
+		m.dashboardCursor = len(m.runningOrder) - 1
+	}
+	if m.dashboardCursor < 0 {
+		m.dashboardCursor = 0
+	}
+}
+
+func (m *Model) newProcessKey(name string) string {
+	safe := sanitizeName(name)
+	return fmt.Sprintf("%s#%d", safe, time.Now().UnixNano())
+}
+
+func sanitizeName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return "process"
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '.':
+			b.WriteRune(r)
+		case r == ' ' || r == '_' || r == '/':
+			b.WriteRune('-')
+		}
+	}
+	result := strings.Trim(b.String(), "-")
+	if result == "" {
+		return "process"
+	}
+	return result
+}
+
+func (m *Model) enableProcessLogging(proc *process.ServerProcess, displayName string) (string, error) {
+	logDir := filepath.Join(m.config.RootDir, ".servo", "logs")
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		return "", err
+	}
+	filename := fmt.Sprintf("%s-%s.log", sanitizeName(displayName), time.Now().Format("20060102-150405"))
+	path := filepath.Join(logDir, filename)
+	if err := proc.EnableFileLogging(path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (m *Model) getDashboardSelection() *RunningProcess {
+	if len(m.runningOrder) == 0 || m.dashboardCursor < 0 || m.dashboardCursor >= len(m.runningOrder) {
+		return nil
+	}
+	key := m.runningOrder[m.dashboardCursor]
+	return m.runningProcesses[key]
+}
+
+func (m *Model) restartRunningProcess(rp *RunningProcess) tea.Cmd {
+	if rp == nil || rp.Process == nil {
+		return nil
+	}
+
+	rp.Process.Stop()
+	newProc := process.NewServerProcess(rp.Process.Command, rp.Process.Args, rp.Process.WorkDir)
+	rp.Process = newProc
+	rp.Port = ""
+	rp.Detached = false
+	if m.loggingEnabled {
+		if logPath, err := m.enableProcessLogging(newProc, rp.Name); err == nil {
+			rp.LogFile = logPath
+		} else {
+			m.statusState = StatusLevelError
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Failed to enable logging: %v", err))
+		}
+	} else {
+		rp.LogFile = ""
+	}
+	return process.StartServerProcess(newProc)
+}
+
+func (m *Model) stopRunningProcess(rp *RunningProcess) {
+	if rp == nil || rp.Process == nil {
+		return
+	}
+	rp.Process.Stop()
+	m.statusState = StatusLevelInfo
+	m.statusMessage = formatStatusMessage("[info]", fmt.Sprintf("Stopping %s...", rp.Name))
 }
 
 func formatStatusMessage(prefix string, message string) string {
@@ -914,6 +1322,26 @@ func (m *Model) clearStatusMessageAfter(d time.Duration) tea.Cmd {
 	return tea.Tick(d, func(time.Time) tea.Msg {
 		return clearStatusMessageMsg{}
 	})
+}
+
+func (m *Model) refreshDockerStatus() {
+	if !m.config.HasDocker {
+		m.dockerStatus = []string{"No docker compose file detected."}
+		return
+	}
+
+	lines, err := docker.ComposeStatus(m.config.RootDir)
+	if len(lines) == 0 {
+		lines = []string{"No docker compose services are running.", "Use Start to launch containers."}
+	}
+
+	if err != nil {
+		lines = append(lines, fmt.Sprintf("Error: %v", err))
+		m.statusState = StatusLevelError
+		m.statusMessage = formatStatusMessage("[error]", err.Error())
+	}
+
+	m.dockerStatus = lines
 }
 
 // clearStatusMessageMsg is a message to clear the status message
