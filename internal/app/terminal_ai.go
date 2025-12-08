@@ -107,24 +107,18 @@ func (m Model) updateTerminal(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case process.ServerOutputMsg:
 		// Keep server output flowing even in terminal mode
 		if m.serverProcess != nil {
-			if line := string(msg); line != "" {
-				m.serverProcess.AddOutput(line)
-			}
-			return m, process.WaitForServerOutput()
-		}
-		return m, nil
-
-	case process.ServerPortMsg:
-		if m.serverProcess != nil {
-			m.serverProcess.Port = string(msg)
-			return m, process.WaitForServerOutput()
+			m.addProcessOutput(msg.Line)
+			m.serverProcess.DetectAndSetPort(msg.Line)
 		}
 		return m, nil
 
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
-			m.serverProcess.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
-			return m, process.WaitForServerOutput()
+			line := fmt.Sprintf("[error] %v", msg.Err)
+			m.addProcessOutput(line)
+			m.serverProcess.AddOutput(line)
+			m.statusState = StatusLevelError
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
 		}
 		return m, nil
 	}
@@ -241,24 +235,18 @@ func (m Model) updateAI(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case process.ServerOutputMsg:
 		// Keep server output flowing even in AI mode
 		if m.serverProcess != nil {
-			if line := string(msg); line != "" {
-				m.serverProcess.AddOutput(line)
-			}
-			return m, process.WaitForServerOutput()
-		}
-		return m, nil
-
-	case process.ServerPortMsg:
-		if m.serverProcess != nil {
-			m.serverProcess.Port = string(msg)
-			return m, process.WaitForServerOutput()
+			m.addProcessOutput(msg.Line)
+			m.serverProcess.DetectAndSetPort(msg.Line)
 		}
 		return m, nil
 
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
-			m.serverProcess.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
-			return m, process.WaitForServerOutput()
+			line := fmt.Sprintf("[error] %v", msg.Err)
+			m.addProcessOutput(line)
+			m.serverProcess.AddOutput(line)
+			m.statusState = StatusLevelError
+			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
 		}
 		return m, nil
 	}

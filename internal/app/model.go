@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -69,6 +70,7 @@ type Model struct {
 	pendingTool      *menu.MenuItem
 	runningProcesses map[string]*RunningProcess
 	runningOrder     []string
+	processesMu      sync.RWMutex
 	statusMessage    string
 	statusState      StatusLevel
 	width            int
@@ -208,40 +210,74 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.state {
 	case StateMenu:
 		if m.showHelp {
-			m, stateCmd = m.updateHelp(msg)
+			var model tea.Model
+			model, stateCmd = m.updateHelp(msg)
+			m = model.(Model)
 		} else {
-			m, stateCmd = m.updateMenu(msg)
+			var model tea.Model
+			model, stateCmd = m.updateMenu(msg)
+			m = model.(Model)
 		}
 	case StateRunning:
-		m, stateCmd = m.updateRunning(msg)
+		var model tea.Model
+		model, stateCmd = m.updateRunning(msg)
+		m = model.(Model)
 	case StateBuilding:
-		m, stateCmd = m.updateBuilding(msg)
+		var model tea.Model
+		model, stateCmd = m.updateBuilding(msg)
+		m = model.(Model)
 	case StateDeploying:
-		m, stateCmd = m.updateDeploying(msg)
+		var model tea.Model
+		model, stateCmd = m.updateDeploying(msg)
+		m = model.(Model)
 	case StateToolRunning:
-		m, stateCmd = m.updateToolRunning(msg)
+		var model tea.Model
+		model, stateCmd = m.updateToolRunning(msg)
+		m = model.(Model)
 	case StateDirPicker:
-		m, stateCmd = m.updateDirPicker(msg)
+		var model tea.Model
+		model, stateCmd = m.updateDirPicker(msg)
+		m = model.(Model)
 	case StateHelp:
-		m, stateCmd = m.updateHelp(msg)
+		var model tea.Model
+		model, stateCmd = m.updateHelp(msg)
+		m = model.(Model)
 	case StateProcessDashboard:
-		m, stateCmd = m.updateProcessDashboard(msg)
+		var model tea.Model
+		model, stateCmd = m.updateProcessDashboard(msg)
+		m = model.(Model)
 	case StateSettings:
-		m, stateCmd = m.updateSettings(msg)
+		var model tea.Model
+		model, stateCmd = m.updateSettings(msg)
+		m = model.(Model)
 	case StateDockerLogs:
-		m, stateCmd = m.updateDockerLogs(msg)
+		var model tea.Model
+		model, stateCmd = m.updateDockerLogs(msg)
+		m = model.(Model)
 	case StateProcessLogs:
-		m, stateCmd = m.updateProcessLogs(msg)
+		var model tea.Model
+		model, stateCmd = m.updateProcessLogs(msg)
+		m = model.(Model)
 	case StateTerminal:
-		m, stateCmd = m.updateTerminal(msg)
+		var model tea.Model
+		model, stateCmd = m.updateTerminal(msg)
+		m = model.(Model)
 	case StateAI:
-		m, stateCmd = m.updateAI(msg)
+		var model tea.Model
+		model, stateCmd = m.updateAI(msg)
+		m = model.(Model)
 	case StateConfigView:
-		m, stateCmd = m.updateConfigView(msg)
+		var model tea.Model
+		model, stateCmd = m.updateConfigView(msg)
+		m = model.(Model)
 	case StateConfigEdit:
-		m, stateCmd = m.updateConfigEdit(msg)
+		var model tea.Model
+		model, stateCmd = m.updateConfigEdit(msg)
+		m = model.(Model)
 	case StateConfigAdd:
-		m, stateCmd = m.updateConfigAdd(msg)
+		var model tea.Model
+		model, stateCmd = m.updateConfigAdd(msg)
+		m = model.(Model)
 	}
 
 	if stateCmd != nil {
@@ -596,7 +632,7 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case process.ServerOutputMsg:
 		if m.serverProcess != nil {
-			m.processOutput = append(m.processOutput, msg.Line)
+			m.addProcessOutput(msg.Line)
 			m.serverProcess.DetectAndSetPort(msg.Line)
 		}
 
@@ -612,7 +648,7 @@ func (m Model) updateRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
 			line := fmt.Sprintf("[error] %v", msg.Err)
-			m.processOutput = append(m.processOutput, line)
+			m.addProcessOutput(line)
 			m.statusState = StatusLevelError
 			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Process error: %v", msg.Err))
 		}
@@ -670,7 +706,7 @@ func (m Model) updateDockerLogs(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case process.ServerOutputMsg:
 		if m.serverProcess != nil {
-			m.processOutput = append(m.processOutput, msg.Line)
+			m.addProcessOutput(msg.Line)
 		}
 
 	case process.ServerExitedMsg:
@@ -687,7 +723,7 @@ func (m Model) updateDockerLogs(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
 			line := fmt.Sprintf("[error] %v", msg.Err)
-			m.processOutput = append(m.processOutput, line)
+			m.addProcessOutput(line)
 			m.statusState = StatusLevelError
 			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Docker logs error: %v", msg.Err))
 		}
@@ -770,7 +806,7 @@ func (m Model) updateBuilding(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case process.BuildOutputMsg:
 		if m.buildProcess != nil {
 			m.buildProcess.AddOutput(msg.Line)
-			m.processOutput = append(m.processOutput, msg.Line)
+			m.addProcessOutput(msg.Line)
 			cmds = append(cmds, process.ReadBuildPipeCmd(msg.Pipe)) // Continue streaming
 		}
 
@@ -834,7 +870,7 @@ func (m Model) updateDirPicker(msg tea.Msg) (tea.Model, tea.Cmd) {
 			)
 			m.pendingTool = nil
 			m.dirPicker = nil
-			return m, m.serverProcess.Start()
+			return m, process.StartServerProcess(m.serverProcess)
 		} else {
 			// Cancelled, return to menu
 			m.state = StateMenu
@@ -869,7 +905,7 @@ func (m Model) updateToolRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.serverProcess.WorkDir,
 				)
 				m.outputOffset = 0 // Reset scroll on restart
-				return m, m.serverProcess.Start()
+				return m, process.StartServerProcess(m.serverProcess)
 			}
 
 		case "h", "H", "?":
@@ -896,19 +932,18 @@ func (m Model) updateToolRunning(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case process.ServerOutputMsg:
 		if m.serverProcess != nil {
-			if line := string(msg); line != "" {
-				m.serverProcess.AddOutput(line)
-			}
-			return m, process.WaitForServerOutput()
+			m.addProcessOutput(msg.Line)
+			m.serverProcess.AddOutput(msg.Line)
 		}
 		return m, nil
 
 	case process.ServerErrorMsg:
 		if m.serverProcess != nil {
-			m.serverProcess.AddOutput(fmt.Sprintf("[error] %v", msg.Err))
+			line := fmt.Sprintf("[error] %v", msg.Err)
+			m.addProcessOutput(line)
+			m.serverProcess.AddOutput(line)
 			m.statusState = StatusLevelError
 			m.statusMessage = formatStatusMessage("[error]", fmt.Sprintf("Tool error: %v", msg.Err))
-			return m, process.WaitForServerOutput()
 		}
 		return m, nil
 
@@ -1164,6 +1199,8 @@ func (m *Model) runningProcessFor(sp *process.ServerProcess) (string, *RunningPr
 	if sp == nil {
 		return "", nil
 	}
+	m.processesMu.RLock()
+	defer m.processesMu.RUnlock()
 	for key, rp := range m.runningProcesses {
 		if rp.Process == sp {
 			return key, rp
@@ -1173,6 +1210,8 @@ func (m *Model) runningProcessFor(sp *process.ServerProcess) (string, *RunningPr
 }
 
 func (m *Model) trackRunningProcess(key string, rp *RunningProcess) {
+	m.processesMu.Lock()
+	defer m.processesMu.Unlock()
 	m.runningProcesses[key] = rp
 	m.runningOrder = append(m.runningOrder, key)
 	m.clampDashboardCursor()
@@ -1182,6 +1221,8 @@ func (m *Model) removeRunningProcessByKey(key string) {
 	if key == "" {
 		return
 	}
+	m.processesMu.Lock()
+	defer m.processesMu.Unlock()
 	delete(m.runningProcesses, key)
 
 	filtered := make([]string, 0, len(m.runningOrder))
@@ -1257,6 +1298,8 @@ func (m *Model) enableProcessLogging(proc *process.ServerProcess, displayName st
 }
 
 func (m *Model) getDashboardSelection() *RunningProcess {
+	m.processesMu.RLock()
+	defer m.processesMu.RUnlock()
 	if len(m.runningOrder) == 0 || m.dashboardCursor < 0 || m.dashboardCursor >= len(m.runningOrder) {
 		return nil
 	}
@@ -1324,9 +1367,41 @@ func (m *Model) clearStatusMessageAfter(d time.Duration) tea.Cmd {
 	})
 }
 
+func (m *Model) clampOutputOffset(maxLines int) {
+	if m.outputOffset < 0 {
+		m.outputOffset = 0
+	}
+	if maxLines > 0 && m.outputOffset >= maxLines {
+		m.outputOffset = maxLines - 1
+	}
+}
+
+func (m *Model) addProcessOutput(line string) {
+	const maxOutputLines = 1000
+	m.addProcessOutput(line)
+	if len(m.processOutput) > maxOutputLines {
+		// Keep only the last maxOutputLines lines
+		m.processOutput = m.processOutput[len(m.processOutput)-maxOutputLines:]
+	}
+}
+
 func (m *Model) refreshDockerStatus() {
 	if !m.config.HasDocker {
 		m.dockerStatus = []string{"No docker compose file detected."}
+		return
+	}
+
+	if !docker.DockerAvailable() {
+		m.dockerStatus = []string{"Docker is not installed or not running."}
+		m.statusState = StatusLevelError
+		m.statusMessage = formatStatusMessage("[error]", "Docker is not available. Please install Docker and ensure the daemon is running.")
+		return
+	}
+
+	if !docker.DockerComposeAvailable() {
+		m.dockerStatus = []string{"Docker Compose is not available."}
+		m.statusState = StatusLevelError
+		m.statusMessage = formatStatusMessage("[error]", "Docker Compose is not available. Please install Docker Compose.")
 		return
 	}
 

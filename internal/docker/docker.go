@@ -76,3 +76,22 @@ func ComposeStatus(rootDir string) ([]string, error) {
 
 	return lines, nil
 }
+
+// DockerAvailable checks if docker is installed and running
+func DockerAvailable() bool {
+	// Check if docker command exists
+	cmd := exec.Command("docker", "--version")
+	if err := cmd.Run(); err != nil {
+		return false
+	}
+
+	// Check if docker daemon is running
+	cmd = exec.Command("docker", "info")
+	return cmd.Run() == nil
+}
+
+// DockerComposeAvailable checks if docker compose is available
+func DockerComposeAvailable() bool {
+	cmd := exec.Command("docker", "compose", "version")
+	return cmd.Run() == nil
+}

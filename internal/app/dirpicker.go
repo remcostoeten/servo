@@ -156,7 +156,7 @@ func (d *DirPickerModel) View() string {
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s navigate  %s select  %s up  %s cancel",
 		keys[0], keys[1], keys[2], keys[3])))
 
-	return BoxStyle.Render(s.String())
+	return BaseBoxStyle.Render(s.String())
 }
 
 type DirPickerLoadedMsg struct {

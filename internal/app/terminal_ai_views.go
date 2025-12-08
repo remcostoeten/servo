@@ -36,7 +36,7 @@ func (m Model) viewTerminal() string {
 		outputText = "No output yet. Type a command and press Enter."
 	}
 
-	outputBox := OutputBoxStyle.Render(outputText)
+	outputBox := GetResponsiveOutputBoxStyle(m.width, m.height).Render(outputText)
 	s.WriteString(outputBox)
 	s.WriteString("\n\n")
 
@@ -59,7 +59,7 @@ func (m Model) viewTerminal() string {
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s execute  %s history  %s AI mode  %s back to logs",
 		keys[0], keys[1], keys[2], keys[3])))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 func (m Model) viewAI() string {
@@ -132,6 +132,6 @@ func (m Model) viewAI() string {
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s navigate  %s launch  %s quick select  %s terminal  %s back",
 		keys[0], keys[1], keys[2], keys[3], keys[4])))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 

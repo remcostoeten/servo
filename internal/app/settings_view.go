@@ -109,7 +109,7 @@ func (m Model) viewSettings() string {
 	s.WriteString(HelpStyle.Render(fmt.Sprintf("%s navigate  %s apply  %s quick select  %s back",
 		keys[0], keys[1], keys[2], keys[3])))
 
-	return BoxStyle.Render(s.String())
+	return GetResponsiveBoxStyle(m.width).Render(s.String())
 }
 
 // renderThemePreview creates a visual preview of theme colors
